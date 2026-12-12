@@ -1,0 +1,16 @@
+SYNTHETIC SAMPLE — NOT A REAL COMPANY OR OPEN ROLE
+
+Company: Northstar Mobility (fictional)
+Role: Applied AI Engineering Intern
+
+Problem: Support engineers spend too long finding answers across maintenance manuals and incident reports. Build a small assistant that answers questions with document citations and says when the source material does not contain the answer.
+
+What the intern will do:
+- Build a Python API that accepts PDF and Markdown documents.
+- Create a retrieval pipeline with source attribution.
+- Evaluate retrieval and answer quality on a fixed set of questions.
+- Add access controls and a review path for low-confidence answers.
+
+Preferred skills: Python, REST APIs, SQL, embeddings, vector search, prompt injection awareness, evaluation, and clear technical writing.
+
+Success measures: correct source retrieval, answers supported by citations, transparent abstention when evidence is missing, and a reproducible demo.
