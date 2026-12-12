@@ -1,0 +1,6 @@
+SYNTHETIC SAMPLE — replace this with your own project notes before using the app for a real application.
+
+Project: Campus FAQ Search
+I built a small Python API that searches course handouts. It currently uses keyword search and returns the matching document title. I wrote request validation and a basic README. I have not yet added vector search, source excerpts, authentication, deployment, or an evaluation dataset.
+
+Evidence I can show: API route, parser, README, and a short local demo.
