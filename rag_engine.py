@@ -6,8 +6,8 @@ from typing import Literal, TypedDict
 
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
+from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
@@ -35,7 +35,7 @@ class NavigatorState(TypedDict, total=False):
     evidence_gaps: list[str]
 
 
-def build_graph(vectorstore: FAISS, model: ChatOpenAI):
+def build_graph(vectorstore: FAISS, model: BaseChatModel):
     """Build the route → retrieve → answer graph for one app session."""
     router = model.with_structured_output(RouteDecision)
     answerer = model.with_structured_output(GroundedAnswer)

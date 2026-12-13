@@ -7,17 +7,33 @@ from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
+from groq import APIConnectionError, APIStatusError
+from huggingface_hub.utils import HfHubHTTPError
 from langchain_community.vectorstores import FAISS
 from langchain_core.documents import Document
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_groq import ChatGroq
+from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from pypdf import PdfReader
+from docx import Document as WordDocument
+from streamlit.errors import StreamlitSecretNotFoundError
 
 from rag_engine import build_graph
 
 
 ROOT = Path(__file__).parent
 load_dotenv(ROOT / ".env")
+
+
+def get_setting(name: str, default: str = "") -> str:
+    value = os.getenv(name, "").strip()
+    if value:
+        return value
+    try:
+        return str(st.secrets.get(name, default)).strip()
+    except StreamlitSecretNotFoundError:
+        return default
+
 
 st.set_page_config(page_title="RoleLens | Internship Evidence Navigator", page_icon="🧭", layout="wide")
 
@@ -43,8 +59,8 @@ with st.sidebar:
     st.subheader("Your evidence library")
     st.caption("Upload role descriptions and notes about your own projects.")
     uploaded = st.file_uploader(
-        "Add PDF, TXT, or Markdown files",
-        type=["pdf", "txt", "md"],
+        "Add PDF, Word (.docx), TXT, or Markdown files",
+        type=["pdf", "docx", "txt", "md"],
         accept_multiple_files=True,
     )
     use_sample = st.toggle("Include fictional demo files", value=True)
@@ -69,14 +85,20 @@ def parse_upload(name: str, payload: bytes) -> list[Document]:
             )
             for index, page in enumerate(reader.pages)
         ]
+    if suffix == ".docx":
+        word_document = WordDocument(io.BytesIO(payload))
+        paragraphs = [paragraph.text for paragraph in word_document.paragraphs]
+        tables = [
+            "\n".join("\t".join(cell.text for cell in row.cells) for row in table.rows)
+            for table in word_document.tables
+        ]
+        text = "\n".join(part for part in [*paragraphs, *tables] if part.strip())
+        return [Document(page_content=text, metadata={"source": name, "digest": digest})]
     text = payload.decode("utf-8", errors="replace")
     return [Document(page_content=text, metadata={"source": name, "digest": digest})]
 
 
 def create_index() -> tuple[FAISS | None, str | None]:
-    raw_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not raw_key:
-        return None, "Add OPENAI_API_KEY to the local .env file, then restart the app."
     docs: list[Document] = []
     seen: set[str] = set()
     if use_sample:
@@ -99,11 +121,23 @@ def create_index() -> tuple[FAISS | None, str | None]:
     chunks = splitter.split_documents(docs)
     if not chunks:
         return None, "No readable text was found. For scanned PDFs, OCR them to searchable text and upload again."
-    embeddings = OpenAIEmbeddings(
-        model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
-        api_key=raw_key,
+    embedding_model = get_setting(
+        "HUGGINGFACE_EMBEDDING_MODEL",
+        "sentence-transformers/all-MiniLM-L6-v2",
     )
-    return FAISS.from_documents(chunks, embeddings), None
+    embeddings = HuggingFaceEmbeddings(
+        model_name=embedding_model,
+        model_kwargs={"device": "cpu"},
+        encode_kwargs={"normalize_embeddings": True},
+    )
+    try:
+        vectorstore = FAISS.from_documents(chunks, embeddings)
+    except (OSError, HfHubHTTPError) as exc:
+        return None, (
+            f"Could not load the local embedding model '{embedding_model}'. "
+            f"Check your internet connection and model name, then retry. Details: {exc}"
+        )
+    return vectorstore, None
 
 
 if st.session_state.get("rolelens_index_requested") and "rolelens_vectorstore" not in st.session_state:
@@ -146,15 +180,30 @@ else:
         with st.chat_message("user"):
             st.markdown(question)
         with st.chat_message("assistant"):
-            model = ChatOpenAI(
-                model=os.getenv("OPENAI_CHAT_MODEL", "gpt-4.1-mini"),
+            api_key = get_setting("GROQ_API_KEY")
+            if not api_key:
+                st.error("Set GROQ_API_KEY in your local .env file or Streamlit Cloud secrets.")
+                st.stop()
+            model_name = get_setting("GROQ_CHAT_MODEL", "openai/gpt-oss-20b")
+            model = ChatGroq(
+                model=model_name,
                 temperature=0,
-                api_key=os.getenv("OPENAI_API_KEY"),
+                api_key=api_key,
             )
             if st.session_state.get("rolelens_graph") is None:
                 st.session_state["rolelens_graph"] = build_graph(vectorstore, model)
-            with st.spinner("Comparing your question with the uploaded evidence…"):
-                result = st.session_state["rolelens_graph"].invoke({"question": question})
+            try:
+                with st.spinner("Comparing your question with the uploaded evidence…"):
+                    result = st.session_state["rolelens_graph"].invoke({"question": question})
+            except APIConnectionError:
+                st.error("Could not connect to Groq. Check your internet connection and retry.")
+                st.stop()
+            except APIStatusError as exc:
+                st.error(
+                    f"Groq rejected the request (HTTP {exc.status_code}). "
+                    "Check GROQ_API_KEY, GROQ_CHAT_MODEL, and your API usage limits."
+                )
+                st.stop()
             st.markdown(result["answer"])
             if result.get("citations"):
                 with st.expander("Evidence used", expanded=True):
@@ -175,4 +224,4 @@ else:
         )
 
 st.divider()
-st.caption("Do not upload confidential company files or sensitive personal data. This prototype sends document chunks to OpenAI for embeddings and question answering. Verify every answer against the cited source before using it in an application.")
+st.caption("Do not upload confidential company files or sensitive personal data. Documents are embedded locally, but relevant excerpts and questions are sent to Groq for answers. Verify every answer against the cited source before using it in an application.")
